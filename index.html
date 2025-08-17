@@ -1,0 +1,2444 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <!-- Mobile fullscreen support -->
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#000000">
+
+    <title>Star Fast: Aventura en el Vaco</title>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, query, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global variables for Firebase setup
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : '';
+
+        let app, auth, db;
+        let userId = 'anonymous';
+
+        window.firebaseInit = async () => {
+            if (Object.keys(firebaseConfig).length === 0) {
+                console.error("Firebase config is missing. Data persistence will not work.");
+                return;
+            }
+            app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+
+            onAuthStateChanged(auth, async (user) => {
+                if (user) {
+                    userId = user.uid;
+                    console.log("Authenticated user:", userId);
+                    // Start the game logic that depends on authentication
+                    updateScreen(); // Ensure UI is updated after auth
+                } else {
+                    console.log("No user signed in. Signing in anonymously...");
+                    if (initialAuthToken) {
+                        try {
+                            await signInWithCustomToken(auth, initialAuthToken);
+                        } catch (error) {
+                            console.error("Error signing in with custom token:", error);
+                            // Fallback to anonymous sign-in if custom token fails
+                            await signInAnonymously(auth);
+                        }
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                }
+            });
+        };
+
+        window.firebase = {
+            getDb: () => db,
+            getUserId: () => userId
+        };
+    </script>
+    <style>
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background-color: #0a0a0a; /* Fondo de ciberespacio */
+            color: #fff;
+            font-family: 'Press Start 2P', monospace;
+            text-align: center;
+            margin: 0;
+            flex-direction: column;
+            padding: 20px;
+        }
+        canvas#gameCanvas {
+            background-color: #000022; /* Fondo de ciberespacio */
+            border: 4px solid #fff;
+            box-shadow: 0 0 20px rgba(0, 200, 255, 0.5); /* Sombra de nen */
+            margin-top: 20px;
+            display: none; /* Ocultar el canvas por defecto */
+        }
+        .ui-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            display: none; /* Ocultar la UI por defecto */
+            flex-direction: column;
+            align-items: flex-start;
+            color: #fff;
+            font-size: 12px;
+        }
+        .ui-panel .info-line {
+            display: flex;
+            align-items: center;
+            margin-bottom: 5px;
+        }
+        .stat-bar-container {
+            width: 150px;
+            height: 15px;
+            background-color: #333;
+            border: 2px solid #fff;
+            border-radius: 8px;
+            margin: 2px 0;
+            position: relative;
+            overflow: hidden;
+        }
+        .stat-bar {
+            height: 100%;
+            transition: width 0.2s;
+            border-radius: 6px;
+        }
+        .stat-bar-label {
+            position: absolute;
+            width: 100%;
+            text-align: center;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            font-size: 8px;
+            text-shadow: 1px 1px 2px #000;
+        }
+        #healthBar { background-color: #ff0000; }
+        #xpBar { background-color: #00ff00; }
+        #powerBar { background-color: #0000ff; }
+        
+        #mainMenu, #gameOverScreen, #pauseMenu {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            height: 100vh;
+            position: absolute;
+            top: 0;
+            left: 0;
+            background-color: rgba(0, 0, 0, 0.9);
+            color: #fff;
+        }
+        #pauseMenu {
+            display: none; /* Ocultar por defecto */
+            background-color: rgba(0, 0, 0, 0.7);
+            z-index: 50;
+        }
+        #mainMenu h1, #pauseMenu h1 {
+            font-size: 48px;
+            color: #fff;
+            text-shadow: 0 0 10px #00eaff, 0 0 20px #00eaff, 0 0 30px #00eaff;
+            margin-bottom: 10px;
+        }
+        #mainMenu h2 {
+            font-size: 18px;
+            color: #aaa;
+            margin-bottom: 40px;
+        }
+        .menu-button {
+            font-family: 'Press Start 2P', monospace;
+            background-color: transparent;
+            color: #fff;
+            border: 2px solid #fff;
+            padding: 15px 30px;
+            font-size: 16px;
+            cursor: pointer;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            transition: all 0.2s;
+            box-shadow: 0 0 10px rgba(255, 255, 255, 0.3);
+        }
+        .menu-button:hover {
+            background-color: #00eaff;
+            color: #000;
+            border-color: #00eaff;
+            box-shadow: 0 0 20px #00eaff;
+        }
+        .unimplemented-message {
+            color: #ff0000;
+            font-size: 12px;
+            margin-top: 5px;
+            display: none;
+        }
+        #gameOverScreen {
+            display: none;
+            background-color: rgba(0, 0, 0, 0.8);
+            border: 4px solid #ff0000;
+            border-radius: 15px;
+            box-shadow: 0 0 30px rgba(255, 0, 0, 0.7);
+        }
+        #gameOverScreen h1 {
+            color: #ff0000;
+            font-size: 32px;
+            margin-bottom: 10px;
+        }
+        #gameOverScreen p {
+            color: #fff;
+            font-size: 18px;
+            margin-bottom: 20px;
+        }
+        #levelUpNotification {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #00ff00;
+            font-size: 20px;
+            text-shadow: 0 0 10px #00ff00;
+            z-index: 100;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.5s, transform 0.5s;
+        }
+        #miniMapContainer {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            display: none; /* Ocultar por defecto */
+            flex-direction: column;
+            align-items: flex-end;
+            z-index: 10;
+        }
+        #miniMapCanvas {
+            background-color: rgba(0, 0, 0, 0.7);
+            border: 2px solid #fff;
+            box-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+            cursor: move;
+            display: block;
+        }
+        #miniMapToggle {
+            font-family: 'Press Start 2P', monospace;
+            background-color: #fff;
+            color: #000;
+            border: none;
+            padding: 8px 12px;
+            font-size: 16px;
+            cursor: pointer;
+            border-radius: 5px;
+            margin-bottom: 5px;
+            line-height: 1; /* Alinear el cono */
+        }
+        .message-box, .modal {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: rgba(0, 0, 0, 0.95);
+            border: 2px solid #fff;
+            padding: 20px;
+            text-align: center;
+            font-size: 12px;
+            border-radius: 10px;
+            box-shadow: 0 0 10px #fff;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            z-index: 100;
+            width: 350px;
+        }
+        .modal-content {
+            margin-bottom: 15px;
+        }
+        .modal-buttons {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+            width: 100%;
+        }
+        .modal .menu-button {
+            padding: 10px 15px;
+            font-size: 12px;
+            margin: 5px;
+        }
+        .modal h2 {
+            font-size: 20px;
+            margin-bottom: 10px;
+        }
+        .stats-panel, .controls-panel {
+            text-align: left;
+            margin-top: 15px;
+            padding: 10px;
+            border: 1px solid #fff;
+            border-radius: 5px;
+            line-height: 1.8;
+            width: 100%;
+        }
+        .inventory-panel {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            width: 100%;
+        }
+        .inventory-slot {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px;
+            border: 1px solid #555;
+            border-radius: 5px;
+            background-color: #111;
+        }
+        .slot-info {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .slot-info .icon {
+            font-size: 24px;
+            line-height: 1;
+        }
+        .inventory-slot .toggle-button {
+            font-family: 'Press Start 2P', monospace;
+            background-color: #00eaff;
+            color: #000;
+            border: none;
+            padding: 5px 10px;
+            font-size: 10px;
+            cursor: pointer;
+            border-radius: 4px;
+            transition: background-color 0.2s;
+        }
+        .inventory-slot .toggle-button.unequip {
+            background-color: #ff0000;
+            color: #fff;
+        }
+        .inventory-slot .toggle-button:hover {
+            box-shadow: 0 0 5px #fff;
+        }
+        .controls-panel .control-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+            padding: 5px 0;
+            border-bottom: 1px solid #333;
+        }
+        .control-item .action {
+            font-size: 14px;
+            color: #00eaff;
+        }
+        .control-item .key {
+            font-family: 'Press Start 2P', monospace;
+            padding: 5px 10px;
+            background-color: #333;
+            border: 1px solid #fff;
+            border-radius: 5px;
+        }
+        
+        .save-slot-item {
+            border: 1px solid #555;
+            padding: 10px;
+            margin-bottom: 10px;
+            border-radius: 5px;
+            background-color: #1a1a1a;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            text-align: left;
+        }
+        .save-slot-item .menu-button {
+            margin-top: 10px;
+            width: 100%;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="mainMenu">
+        <h1>Star Fast</h1>
+        <h2>Aventura en el Vaco</h2>
+        <button id="newGameButton" class="menu-button">Nueva Partida</button>
+        <button id="loadGameButton" class="menu-button">Cargar Partida</button>
+        <button id="optionsButton" class="menu-button">Opciones</button>
+        <button id="multiplayerButton" class="menu-button">Multijugador</button>
+        <p id="unimplementedMessage" class="unimplemented-message">Esta funcin no est disponible.</p>
+    </div>
+
+    <div class="ui-panel">
+        <div class="info-line">
+            <span id="levelDisplay">Nivel: 1</span>&nbsp;
+            <span id="rankDisplay">Rango: F</span>&nbsp;
+            <span id="moneyDisplay">Dinero: $0</span>
+            <span id="timeDisplay" style="margin-left: 20px;">Tiempo: 0s</span>
+        </div>
+        <!-- Health Bar -->
+        <div class="stat-bar-container">
+            <div id="healthBar" class="stat-bar"></div>
+            <span class="stat-bar-label" id="healthBarLabel">Salud: 100 / 100</span>
+        </div>
+        <!-- XP Bar -->
+        <div class="stat-bar-container">
+            <div id="xpBar" class="stat-bar"></div>
+            <span class="stat-bar-label" id="xpBarLabel">XP: 0 / 100</span>
+        </div>
+        <!-- Power Bar -->
+        <div class="stat-bar-container">
+            <div id="powerBar" class="stat-bar"></div>
+            <span class="stat-bar-label" id="powerBarLabel">Poder: 100%</span>
+        </div>
+    </div>
+    
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <div id="levelUpNotification">Nivel Subido!</div>
+    <div id="pauseMenu">
+        <h1>PAUSA</h1>
+        <button id="resumeButton" class="menu-button">Continuar</button>
+        <button id="saveGameButton" class="menu-button">Guardar Partida</button>
+        <button id="statsButton" class="menu-button">Estadsticas</button>
+        <button id="inventoryButton" class="menu-button">Equipamiento</button>
+        <button id="controlsButton" class="menu-button">Controles</button>
+        <button id="quitGameButton" class="menu-button">Salir del Juego</button>
+        <div id="pauseMessage" class="message-box"></div>
+    </div>
+    
+    <!-- Mini-mapa -->
+    <div id="miniMapContainer">
+        <button id="miniMapToggle">?</button>
+        <canvas id="miniMapCanvas" width="200" height="150"></canvas>
+    </div>
+
+    <div id="gameOverScreen">
+        <h1>FIN DEL JUEGO!</h1>
+        <p>Tu puntuacin final es: <span id="finalScore">0</span></p>
+        <button id="returnToMenuButton" class="menu-button">Volver al Men</button>
+    </div>
+    
+    <!-- Modales para guardar partida, estadsticas, equipamiento y controles -->
+    <div id="saveSlotModal" class="modal">
+        <h2>Guardar Partida</h2>
+        <div id="saveSlots" class="modal-content">
+            <!-- Save slots will be dynamically generated here -->
+        </div>
+        <div class="modal-buttons">
+            <button id="closeSaveModal" class="menu-button">Cerrar</button>
+        </div>
+    </div>
+    
+    <div id="loadSlotModal" class="modal">
+        <h2>Cargar Partida</h2>
+        <div id="loadSlots" class="modal-content">
+            <!-- Load slots will be dynamically generated here -->
+        </div>
+        <div class="modal-buttons">
+            <button id="closeLoadModal" class="menu-button">Cerrar</button>
+        </div>
+    </div>
+
+    <div id="statsModal" class="modal">
+        <h2>Estadsticas</h2>
+        <div id="statsPanel" class="stats-panel">
+            <!-- Stats will be dynamically generated here -->
+        </div>
+        <div class="modal-buttons">
+            <button id="closeStatsModal" class="menu-button">Cerrar</button>
+        </div>
+    </div>
+
+    <div id="inventoryModal" class="modal">
+        <h2>Equipamiento</h2>
+        <div id="inventoryPanel" class="inventory-panel">
+            <!-- Equipment slots will be dynamically generated here -->
+        </div>
+        <div class="modal-buttons">
+            <button id="closeInventoryModal" class="menu-button">Cerrar</button>
+        </div>
+    </div>
+    
+    <div id="controlsModal" class="modal">
+        <h2>Controles</h2>
+        <div id="controlsPanel" class="controls-panel">
+            <div class="control-item">
+                <span class="action">Mover Arriba</span>
+                <span class="key">?</span>
+            </div>
+            <div class="control-item">
+                <span class="action">Mover Abajo</span>
+                <span class="key">?</span>
+            </div>
+            <div class="control-item">
+                <span class="action">Mover Izquierda</span>
+                <span class="key">?</span>
+            </div>
+            <div class="control-item">
+                <span class="action">Mover Derecha</span>
+                <span class="key">?</span>
+            </div>
+            <div class="control-item">
+                <span class="action">Disparo Cargado</span>
+                <span class="key">Z</span>
+            </div>
+            <div class="control-item">
+                <span class="action">Disparo Rpido</span>
+                <span class="key">X</span>
+            </div>
+            <div class="control-item">
+                <span class="action">Impulso</span>
+                <span class="key">C</span>
+            </div>
+            <div class="control-item">
+                <span class="action">Men Pausa</span>
+                <span class="key">Enter</span>
+            </div>
+        </div>
+        <div class="modal-buttons">
+            <button id="closeControlsModal" class="menu-button">Cerrar</button>
+        </div>
+    </div>
+    
+    <script>
+        // === INICIALIZACIN DE FIREBASE ===
+        // Esto se ejecuta al cargar la pgina
+        if (typeof firebaseInit === 'function') {
+            firebaseInit();
+        }
+
+        // === VARIABLES GLOBALES Y CONFIGURACIN ===
+        let gameState = 'menu'; // Estados posibles: 'menu', 'playing', 'paused', 'saving', 'stats', 'inventory', 'controls', 'gameOver'
+
+        const worldWidth = 3200;
+        const worldHeight = 2400;
+        const viewportWidth = 800;
+        const viewportHeight = 600;
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const miniMapCanvas = document.getElementById('miniMapCanvas');
+        const miniMapCtx = miniMapCanvas.getContext('2d');
+        const miniMapContainer = document.getElementById('miniMapContainer');
+        const miniMapToggle = document.getElementById('miniMapToggle');
+
+        // Elementos del men y UI
+        const mainMenu = document.getElementById('mainMenu');
+        const newGameButton = document.getElementById('newGameButton');
+        const loadGameButton = document.getElementById('loadGameButton');
+        const optionsButton = document.getElementById('optionsButton');
+        const multiplayerButton = document.getElementById('multiplayerButton');
+        const unimplementedMessage = document.getElementById('unimplementedMessage');
+        const uiPanel = document.querySelector('.ui-panel');
+        const levelDisplay = document.getElementById('levelDisplay');
+        const rankDisplay = document.getElementById('rankDisplay');
+        const moneyDisplay = document.getElementById('moneyDisplay');
+        const timeDisplay = document.getElementById('timeDisplay');
+        const healthBar = document.getElementById('healthBar');
+        const healthBarLabel = document.getElementById('healthBarLabel');
+        const xpBar = document.getElementById('xpBar');
+        const xpBarLabel = document.getElementById('xpBarLabel');
+        const powerBar = document.getElementById('powerBar');
+        const powerBarLabel = document.getElementById('powerBarLabel');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const finalScoreDisplay = document.getElementById('finalScore');
+        const returnToMenuButton = document.getElementById('returnToMenuButton');
+        const levelUpNotification = document.getElementById('levelUpNotification');
+        const pauseMenu = document.getElementById('pauseMenu');
+        const resumeButton = document.getElementById('resumeButton');
+        const saveGameButton = document.getElementById('saveGameButton');
+        const statsButton = document.getElementById('statsButton');
+        const inventoryButton = document.getElementById('inventoryButton');
+        const controlsButton = document.getElementById('controlsButton');
+        const quitGameButton = document.getElementById('quitGameButton');
+        const pauseMessage = document.getElementById('pauseMessage');
+        const saveSlotModal = document.getElementById('saveSlotModal');
+        const loadSlotModal = document.getElementById('loadSlotModal');
+        const statsModal = document.getElementById('statsModal');
+        const statsPanel = document.getElementById('statsPanel');
+        const inventoryModal = document.getElementById('inventoryModal');
+        const inventoryPanel = document.getElementById('inventoryPanel');
+        const controlsModal = document.getElementById('controlsModal');
+        const closeInventoryModal = document.getElementById('closeInventoryModal');
+        const closeControlsModal = document.getElementById('closeControlsModal');
+
+        let score = 0;
+        let isPlayerDying = false;
+        let isMiniMapVisible = true;
+        let camera = { x: 0, y: 0 };
+        let zoomLevel = 1;
+        const ranks = ['F', 'E', 'D', 'C', 'B', 'A', 'S'];
+        const pokerSymbols = ['??', '??', '??', '??'];
+        const enemyTypes = ['normal', 'sine'];
+        const maxEnemyLevel = 200; // Nivel mximo de los enemigos
+
+        let gameTimeInSeconds = 0;
+        let gameTimeInterval;
+        let secondaryShotCooldown = 0;
+        const maxSecondaryShotCooldown = 20;
+
+        // Objeto para llevar el registro del nivel de cada tipo de enemigo
+        let enemyLevels = {
+            '??': 1,
+            '??': 1,
+            '??': 1,
+            '??': 1,
+        };
+        
+        // Efecto de onda de choque del disparo cargado
+        let shockwave = null;
+        
+        // Arrays de objetos del juego
+        let player, projectiles, chargedProjectiles, enemies, enemyProjectiles, particles, moneyDrops, damageTexts;
+        let keys = {
+            up: false, down: false, left: false, right: false, c: false, z: false, x: false
+        };
+
+        // Configuracin del mini-mapa
+        const miniMapScaleX = miniMapCanvas.width / worldWidth;
+        const miniMapScaleY = miniMapCanvas.height / worldHeight;
+        let isMiniMapDragging = false;
+        let miniMapDragOffset = { x: 0, y: 0 };
+
+
+        // === CLASES DEL JUEGO ===
+        class Player {
+            constructor(x, y, size) {
+                this.x = x;
+                this.y = y;
+                this.size = size;
+                this.health = 100;
+                this.maxHealth = 100;
+                this.attack = 5;
+                this.defense = 0;
+                this.level = 1;
+                this.xp = 0;
+                this.xpToNextLevel = 100;
+                this.damage = this.attack;
+                this.speed = 5;
+                this.dashSpeed = 20; 
+                this.rankIndex = 0;
+                this.rank = ranks[this.rankIndex];
+                this.isDamaged = false;
+                this.damageAnimTime = 0;
+                this.money = 0;
+                this.dashTrail = [];
+                this.power = 100;
+                this.maxPower = 100;
+                this.powerRegenRate = 0.1;
+                this.isCharging = false;
+                this.chargeLevel = 0;
+                this.maxChargeLevel = 60; // Reducido para una carga ms rpida
+                this.equipment = {
+                    mainWeapon: { name: "Disparo Cargado", equipped: true },
+                    secondaryWeapon: { name: "Disparo Rpido", equipped: false },
+                    armor: { name: "Coraza Bsica", equipped: false },
+                    boots: { name: "Propulsores Bsicos", equipped: false },
+                    chip: { name: "Chip de Poder", equipped: false }
+                };
+            }
+
+            draw(offsetX, offsetY) {
+                const drawX = this.x - offsetX;
+                const drawY = this.y - offsetY;
+
+                this.dashTrail.forEach(trail => {
+                    ctx.fillStyle = `rgba(255, 255, 255, ${trail.alpha})`;
+                    ctx.fillRect(trail.x - offsetX - this.size / 2, trail.y - offsetY - this.size / 2, this.size, this.size);
+                });
+
+                if (this.isDamaged) {
+                    ctx.fillStyle = 'red';
+                    this.damageAnimTime--;
+                    if (this.damageAnimTime <= 0) {
+                        this.isDamaged = false;
+                    }
+                } else {
+                    ctx.fillStyle = 'white';
+                }
+                
+                // Dibujar la nave con arte de pxeles
+                ctx.fillRect(drawX - this.size / 2, drawY, this.size, this.size);
+                ctx.fillStyle = 'cyan';
+                ctx.fillRect(drawX - this.size / 4, drawY - this.size / 2, this.size / 2, this.size / 2);
+                ctx.fillStyle = 'white';
+                ctx.fillRect(drawX - this.size, drawY + this.size, this.size / 2, this.size / 2);
+                ctx.fillRect(drawX + this.size / 2, drawY + this.size, this.size / 2, this.size / 2);
+                ctx.fillStyle = 'orange';
+                ctx.fillRect(drawX - this.size / 4, drawY + this.size, this.size / 2, this.size / 2);
+                
+                // Animacin de carga del disparo
+                if (this.isCharging && this.power >= 25 && this.equipment.mainWeapon.equipped) {
+                    const chargeRadius = (this.chargeLevel / this.maxChargeLevel) * 40 + 5;
+                    const glowOpacity = (this.chargeLevel / this.maxChargeLevel) * 0.5 + 0.1;
+                    
+                    ctx.save();
+                    ctx.globalAlpha = glowOpacity;
+                    ctx.beginPath();
+                    ctx.arc(drawX, drawY, chargeRadius, 0, Math.PI * 2);
+                    ctx.fillStyle = '#00ffff';
+                    ctx.filter = `blur(10px)`;
+                    ctx.fill();
+                    ctx.restore();
+                    
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.arc(drawX, drawY, chargeRadius * 0.7, 0, Math.PI * 2);
+                    ctx.fillStyle = this.chargeLevel >= this.maxChargeLevel ? '#00eaff' : '#0000ff';
+                    ctx.fill();
+                    ctx.restore();
+                }
+            }
+
+            levelUp() {
+                this.level++;
+                this.xpToNextLevel = Math.floor(this.xpToNextLevel * 1.5);
+                this.xp = 0;
+                this.maxHealth += 5;
+                this.health = this.maxHealth;
+                this.attack += 5;
+                this.defense += 5;
+                this.damage = this.attack;
+
+                if (this.level % 5 === 0 && this.rankIndex < ranks.length - 1) {
+                    this.rankIndex++;
+                    this.rank = ranks[this.rankIndex];
+                }
+
+                levelDisplay.textContent = `Nivel: ${this.level}`;
+                rankDisplay.textContent = `Rango: ${this.rank}`;
+                this.updateUI();
+
+                // Notificacin de subida de nivel ms pequea
+                levelUpNotification.textContent = `Nivel ${this.level} Subido!`;
+                levelUpNotification.style.opacity = 1;
+                levelUpNotification.style.transform = 'translateX(-50%) translateY(0)';
+                setTimeout(() => {
+                    levelUpNotification.style.opacity = 0;
+                    levelUpNotification.style.transform = 'translateX(-50%) translateY(-20px)';
+                }, 1500);
+            }
+
+            takeDamage(damage) {
+                const finalDamage = Math.max(0, damage - this.defense);
+                this.health -= finalDamage;
+                this.isDamaged = true;
+                this.damageAnimTime = 10;
+                this.updateUI();
+            }
+
+            updateUI() {
+                healthBar.style.width = (this.health / this.maxHealth) * 100 + '%';
+                healthBarLabel.textContent = `Salud: ${Math.floor(this.health)} / ${this.maxHealth}`;
+                xpBar.style.width = (this.xp / this.xpToNextLevel) * 100 + '%';
+                xpBarLabel.textContent = `XP: ${this.xp} / ${this.xpToNextLevel}`;
+                powerBar.style.width = (this.power / this.maxPower) * 100 + '%';
+                powerBarLabel.textContent = `Poder: ${Math.floor(this.power)}%`;
+                moneyDisplay.textContent = `Dinero: $${this.money}`;
+            }
+
+            updateDashTrail() {
+                this.dashTrail.push({
+                    x: this.x,
+                    y: this.y,
+                    alpha: 0.5
+                });
+                if (this.dashTrail.length > 5) {
+                    this.dashTrail.shift();
+                }
+                this.dashTrail.forEach(trail => {
+                    trail.alpha -= 0.1;
+                });
+                this.dashTrail = this.dashTrail.filter(trail => trail.alpha > 0);
+            }
+        }
+        
+        class Shockwave {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = '#ffffff'; // Disparo Z blanco
+                this.radius = 0;
+                this.maxRadius = 250; // Aumentado para un disparo ms grande
+                this.alpha = 1;
+                this.speed = 8; // Aumentada la velocidad
+            }
+            
+            draw(offsetX, offsetY) {
+                const drawX = this.x - offsetX;
+                const drawY = this.y - offsetY;
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(drawX, drawY, this.radius, 0, Math.PI * 2);
+                ctx.strokeStyle = this.color;
+                ctx.lineWidth = 10;
+                ctx.stroke();
+                ctx.restore();
+            }
+            
+            update() {
+                this.radius += this.speed;
+                this.alpha -= 0.02;
+                return this.alpha <= 0;
+            }
+        }
+
+        class Projectile {
+            constructor(x, y, radius, color, velocity, damage) {
+                this.x = x;
+                this.y = y;
+                this.radius = radius;
+                this.color = '#ffffff'; // Disparo Z blanco
+                this.velocity = velocity;
+                this.damage = damage;
+                this.isCharged = false;
+            }
+
+            draw(offsetX, offsetY) {
+                const drawX = this.x - offsetX;
+                const drawY = this.y - offsetY;
+                ctx.beginPath();
+                ctx.arc(drawX, drawY, this.radius, 0, Math.PI * 2, false);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+            }
+
+            update() {
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+            }
+        }
+        
+        class ChargedProjectile extends Projectile {
+            constructor(x, y, radius, color, velocity, damage) {
+                super(x, y, radius, color, velocity, damage);
+                this.isCharged = true;
+                this.homingSpeed = 5;
+            }
+
+            draw(offsetX, offsetY) {
+                const drawX = this.x - offsetX;
+                const drawY = this.y - offsetY;
+                
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(drawX, drawY, this.radius + 10, 0, Math.PI * 2); // Increased glow size
+                ctx.fillStyle = '#00ffff';
+                ctx.filter = `blur(15px)`;
+                ctx.fill();
+                ctx.restore();
+                
+                ctx.beginPath();
+                ctx.arc(drawX, drawY, this.radius, 0, Math.PI * 2, false);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+            }
+            
+            update(enemies) {
+                let closestEnemy = null;
+                let minDistance = Infinity;
+
+                for (const enemy of enemies) {
+                    const dist = Math.hypot(this.x - enemy.x, this.y - enemy.y);
+                    if (dist < minDistance) {
+                        minDistance = dist;
+                        closestEnemy = enemy;
+                    }
+                }
+                
+                if (closestEnemy) {
+                    const angle = Math.atan2(closestEnemy.y - this.y, closestEnemy.x - this.x);
+                    this.velocity.x = Math.cos(angle) * this.homingSpeed;
+                    this.velocity.y = Math.sin(angle) * this.homingSpeed;
+                }
+                
+                super.update();
+            }
+        }
+        
+        class Particle {
+            constructor(x, y, radius, color, velocity) {
+                this.x = x;
+                this.y = y;
+                this.radius = radius;
+                this.color = '#ffffff'; // Disparo Z blanco
+                this.velocity = velocity;
+                this.alpha = 1;
+            }
+
+            draw(offsetX, offsetY) {
+                const drawX = this.x - offsetX;
+                const drawY = this.y - offsetY;
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(drawX, drawY, this.radius, 0, Math.PI * 2, false);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+
+            update() {
+                this.velocity.x *= 0.99;
+                this.velocity.y *= 0.99;
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+                this.alpha -= 0.01;
+            }
+        }
+        
+        class DamageText {
+            constructor(x, y, text, color, isCritical) {
+                this.x = x;
+                this.y = y;
+                this.text = text;
+                this.color = '#ffffff'; // Disparo Z blanco
+                this.isCritical = isCritical;
+                this.alpha = 1;
+                this.velocity = { x: (Math.random() - 0.5) * 1, y: -1 };
+                this.timer = 60; // 1 segundo
+            }
+
+            draw(offsetX, offsetY) {
+                const drawX = this.x - offsetX;
+                const drawY = this.y - offsetY;
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.font = `bold ${this.isCritical ? 24 : 16}px "Press Start 2P"`;
+                ctx.fillStyle = this.color;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(this.text, drawX, drawY);
+                ctx.restore();
+            }
+
+            update() {
+                this.y += this.velocity.y;
+                this.x += this.velocity.x;
+                this.alpha -= 0.01;
+                this.timer--;
+            }
+        }
+
+        class Enemy {
+            constructor(x, y, radius, color, velocity, symbol, type, level) {
+                this.x = x;
+                this.y = y;
+                this.radius = radius;
+                this.color = '#ffffff'; // Disparo Z blanco
+                this.velocity = velocity;
+                this.symbol = symbol;
+                this.type = type;
+                this.level = level || 1;
+                this.health = (50 + (this.level * 7)) + (player.level * 10);
+                this.maxHealth = this.health;
+                this.attack = 4 + (this.level * 7) + (player.level * 1);
+                this.defense = 0;
+                this.xpValue = 10 + (this.level * 5);
+                this.shootCooldown = 0;
+                this.maxShootCooldown = 120;
+                this.isDamaged = false;
+                this.damageAnimTime = 0;
+                this.sineCounter = 0;
+                this.isAggro = false;
+                this.isCowardly = false;
+                this.aggroRange = 400; 
+                this.aggroTime = 0;
+            }
+
+            draw(offsetX, offsetY) {
+                const drawX = this.x - offsetX;
+                const drawY = this.y - offsetY;
+
+                ctx.save();
+                
+                if (this.isDamaged) {
+                    ctx.fillStyle = 'red';
+                    this.damageAnimTime--;
+                    if (this.damageAnimTime <= 0) {
+                        this.isDamaged = false;
+                    }
+                    ctx.beginPath();
+                    ctx.arc(drawX, drawY, this.radius, 0, Math.PI * 2, false);
+                    ctx.fill();
+                }
+
+                ctx.beginPath();
+                ctx.arc(drawX, drawY, this.radius, 0, Math.PI * 2, false);
+                ctx.fillStyle = '#000';
+                ctx.fill();
+                ctx.strokeStyle = this.color;
+                ctx.lineWidth = 3;
+                ctx.stroke();
+
+                ctx.font = '24px "Press Start 2P"';
+                ctx.fillStyle = this.color;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(this.symbol, drawX, drawY);
+                
+                // Mostrar nivel del enemigo
+                ctx.font = '10px "Press Start 2P"';
+                ctx.fillStyle = '#fff';
+                ctx.fillText(`Lv.${this.level}`, drawX, drawY + this.radius + 10);
+
+                if (this.aggroTime > 0) {
+                    ctx.fillStyle = 'yellow';
+                    ctx.font = '20px "Press Start 2P"';
+                    ctx.fillText('!', drawX, drawY - this.radius - 10);
+                }
+                
+                // Si es un cobarde, mostrar un emoji de miedo
+                if (this.isCowardly) {
+                    ctx.fillStyle = 'white';
+                    ctx.font = '20px "Press Start 2P"';
+                    ctx.fillText('??', drawX, drawY - this.radius - 10);
+                }
+
+                ctx.restore();
+            }
+
+            update() {
+                if (this.isCowardly) {
+                    const angle = Math.atan2(player.y - this.y, player.x - this.x);
+                    const speed = 2.5 + player.level * 0.2;
+                    this.velocity = { x: -Math.cos(angle) * speed, y: -Math.sin(angle) * speed };
+                    
+                } else if (this.isAggro) {
+                    const angle = Math.atan2(player.y - this.y, player.x - this.x);
+                    const speed = 1.5 + player.level * 0.2;
+                    this.velocity = { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed };
+                    
+                    if (this.type === 'normal') {
+                        this.x += this.velocity.x;
+                        this.y += this.velocity.y;
+                    } else if (this.type === 'sine') {
+                        this.sineCounter += 0.05;
+                        this.x += this.velocity.x;
+                        this.y += this.velocity.y + Math.sin(this.sineCounter) * 2;
+                    }
+                } else {
+                    this.velocity = { x: 0, y: 0 };
+                }
+                
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+            }
+
+            shoot() {
+                if (!this.isAggro || this.isCowardly) return;
+
+                if (this.shootCooldown <= 0) {
+                    const angle = Math.atan2(player.y - this.y, player.x - this.x);
+                    const velocity = {
+                        x: Math.cos(angle) * 3,
+                        y: Math.sin(angle) * 3
+                    };
+                    enemyProjectiles.push(new Projectile(this.x, this.y, 4, this.color, velocity, this.attack));
+                    this.shootCooldown = this.maxShootCooldown;
+                }
+                this.shootCooldown--;
+            }
+
+            takeDamage(damage) {
+                const finalDamage = Math.max(0, damage - this.defense);
+                this.health -= finalDamage;
+                this.isDamaged = true;
+                this.damageAnimTime = 10;
+                
+                if (!this.isAggro) {
+                    this.isAggro = true;
+                }
+                
+                // Lgica de cobarda con 10% de probabilidad
+                if (!this.isCowardly && this.health / this.maxHealth <= 0.25) {
+                    if (Math.random() < 0.10) { // 10% de probabilidad
+                        this.isCowardly = true;
+                        this.isAggro = false; // No perseguir mientras huye
+                    }
+                }
+            }
+        }
+        
+        class Money {
+            constructor(x, y, value) {
+                this.x = x;
+                this.y = y;
+                this.value = value;
+                this.size = 20;
+            }
+
+            draw(offsetX, offsetY) {
+                const drawX = this.x - offsetX;
+                const drawY = this.y - offsetY;
+                ctx.font = '20px "Press Start 2P"';
+                ctx.fillStyle = '#ffd700';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('$', drawX, drawY);
+            }
+        }
+
+        // === FUNCIONES DEL JUEGO ===
+        function initGame() {
+            const startX = worldWidth / 2;
+            const startY = worldHeight / 2;
+            player = new Player(startX, startY, 20);
+            projectiles = [];
+            chargedProjectiles = [];
+            enemies = [];
+            enemyProjectiles = [];
+            particles = [];
+            moneyDrops = [];
+            damageTexts = [];
+            score = 0;
+            isPlayerDying = false;
+            shockwave = null;
+            
+            for (const symbol in enemyLevels) {
+                enemyLevels[symbol] = 1;
+            }
+            
+            // Inicializar el tiempo de juego
+            gameTimeInSeconds = 0;
+            if (gameTimeInterval) clearInterval(gameTimeInterval);
+            gameTimeInterval = setInterval(updateGameTime, 1000);
+
+            player.updateUI();
+            levelDisplay.textContent = `Nivel: 1`;
+            rankDisplay.textContent = `Rango: F`;
+            
+            setInterval(spawnEnemies, 1500); 
+            
+            gameState = 'playing';
+            updateScreen();
+            animate();
+        }
+
+        function loadGame(saveData) {
+            player = new Player(worldWidth / 2, worldHeight / 2, 20); // Reset player position
+            player.level = saveData.level;
+            player.rank = saveData.rank;
+            player.rankIndex = ranks.indexOf(saveData.rank);
+            player.money = saveData.money;
+            player.health = saveData.health;
+            player.maxHealth = saveData.maxHealth;
+            player.xp = saveData.xp;
+            player.xpToNextLevel = saveData.xpToNextLevel;
+            player.attack = saveData.attack;
+            player.defense = saveData.defense;
+            player.speed = saveData.speed;
+            player.equipment = saveData.equipment;
+            gameTimeInSeconds = saveData.gameTime;
+
+            // Reset other game state variables
+            projectiles = [];
+            chargedProjectiles = [];
+            enemies = [];
+            enemyProjectiles = [];
+            particles = [];
+            moneyDrops = [];
+            damageTexts = [];
+            score = 0;
+            isPlayerDying = false;
+            shockwave = null;
+            
+            // Re-init time and enemy spawning
+            if (gameTimeInterval) clearInterval(gameTimeInterval);
+            gameTimeInterval = setInterval(updateGameTime, 1000);
+            
+            player.updateUI();
+            levelDisplay.textContent = `Nivel: ${player.level}`;
+            rankDisplay.textContent = `Rango: ${player.rank}`;
+
+            // Reset enemy levels or load from save data if available
+            for (const symbol in enemyLevels) {
+                enemyLevels[symbol] = 1;
+            }
+
+            // Start the game
+            gameState = 'playing';
+            updateScreen();
+            animate();
+        }
+        
+        function updateGameTime() {
+            gameTimeInSeconds++;
+            const minutes = Math.floor(gameTimeInSeconds / 60);
+            const seconds = gameTimeInSeconds % 60;
+            timeDisplay.textContent = `Tiempo: ${minutes}m ${seconds}s`;
+        }
+
+        function spawnEnemies() {
+            if (gameState !== 'playing') return;
+            
+            const radius = Math.random() * (15 - 10) + 10;
+            const x = Math.random() * worldWidth;
+            const y = Math.random() * worldHeight;
+            
+            const symbolIndex = Math.floor(Math.random() * pokerSymbols.length);
+            const symbol = pokerSymbols[symbolIndex];
+            const color = (symbol === '??' || symbol === '??') ? '#ff0000' : '#ffffff';
+            const randomType = enemyTypes[Math.floor(Math.random() * enemyTypes.length)];
+            const level = Math.min(maxEnemyLevel, enemyLevels[symbol]); // Limitar el nivel del enemigo
+            
+            enemies.push(new Enemy(x, y, radius, color, { x: 0, y: 0 }, symbol, randomType, level));
+        }
+        
+        function findNearestTarget() {
+            let closestTarget = null;
+            let minDistance = Infinity;
+            
+            for (const projectile of enemyProjectiles) {
+                const dist = Math.hypot(player.x - projectile.x, player.y - projectile.y);
+                if (dist < 150 && dist < minDistance) {
+                    minDistance = dist;
+                    closestTarget = projectile;
+                }
+            }
+            
+            if (!closestTarget) {
+                for (const enemy of enemies) {
+                    const dist = Math.hypot(player.x - enemy.x, player.y - enemy.y);
+                    if (dist < minDistance) {
+                        minDistance = dist;
+                        closestTarget = enemy;
+                    }
+                }
+            }
+            
+            return closestTarget;
+        }
+
+        function findNearestEnemy() {
+            let closestEnemy = null;
+            let minDistance = Infinity;
+
+            for (const enemy of enemies) {
+                const dist = Math.hypot(player.x - enemy.x, player.y - enemy.y);
+                if (dist < minDistance) {
+                    minDistance = dist;
+                    closestEnemy = enemy;
+                }
+            }
+            return closestEnemy;
+        }
+        
+        function calculateDamage(attacker, defender) {
+            const attack = attacker.damage;
+            const defense = defender.defense;
+            const level = attacker.level;
+            const baseDamage = (((2 * level / 5 + 2) * attack * 1) / defense) / 50 + 2;
+
+            const criticalChance = 0.08;
+            const mediumChance = 0.25;
+            let damageMultiplier = 1;
+            let damageType = 'normal';
+
+            const randomValue = Math.random();
+            if (randomValue < criticalChance) {
+                damageMultiplier = 2;
+                damageType = 'critical';
+            } else if (randomValue < criticalChance + mediumChance) {
+                damageMultiplier = 1.5;
+                damageType = 'medium';
+            }
+
+            const finalDamage = Math.floor(baseDamage * damageMultiplier * (Math.random() * 0.15 + 0.85));
+            
+            return {
+                value: finalDamage,
+                type: damageType
+            };
+        }
+
+        function drawMiniMap() {
+            if (!isMiniMapVisible) return;
+            
+            miniMapCtx.clearRect(0, 0, miniMapCanvas.width, miniMapCanvas.height);
+            miniMapCtx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+            miniMapCtx.fillRect(0, 0, miniMapCanvas.width, miniMapCanvas.height);
+            miniMapCtx.strokeStyle = '#fff';
+            miniMapCtx.strokeRect(0, 0, miniMapCanvas.width, miniMapCanvas.height);
+
+            miniMapCtx.fillStyle = '#fff';
+            miniMapCtx.fillRect(player.x * miniMapScaleX, player.y * miniMapScaleY, 5, 5);
+
+            enemies.forEach(enemy => {
+                miniMapCtx.fillStyle = enemy.color;
+                miniMapCtx.fillRect(enemy.x * miniMapScaleX, enemy.y * miniMapScaleY, 3, 3);
+            });
+            
+            projectiles.forEach(proj => {
+                miniMapCtx.fillStyle = proj.color;
+                miniMapCtx.fillRect(proj.x * miniMapScaleX, proj.y * miniMapScaleY, 2, 2);
+            });
+            chargedProjectiles.forEach(proj => {
+                miniMapCtx.fillStyle = proj.color;
+                miniMapCtx.fillRect(proj.x * miniMapScaleX, proj.y * miniMapScaleY, 2, 2);
+            });
+            enemyProjectiles.forEach(proj => {
+                miniMapCtx.fillStyle = proj.color;
+                miniMapCtx.fillRect(proj.x * miniMapScaleX, proj.y * miniMapScaleY, 2, 2);
+            });
+            
+            moneyDrops.forEach(money => {
+                miniMapCtx.fillStyle = '#ffd700';
+                miniMapCtx.fillRect(money.x * miniMapScaleX, money.y * miniMapScaleY, 3, 3);
+            });
+        }
+        
+        function playerDeathAnimation() {
+            for (let i = 0; i < 50; i++) {
+                particles.push(new Particle(player.x, player.y, Math.random() * 5, '#fff', {
+                    x: (Math.random() - 0.5) * (Math.random() * 10),
+                    y: (Math.random() - 0.5) * (Math.random() * 10)
+                }));
+            }
+            player.dashTrail = [];
+        }
+
+        let animationId;
+        function animate() {
+            if (gameState !== 'playing' && gameState !== 'gameOver') {
+                return; // Detener el bucle si no estamos jugando o en game over
+            }
+            animationId = requestAnimationFrame(animate);
+
+            if (gameState === 'playing') {
+                player.power += player.powerRegenRate;
+                if (player.power > player.maxPower) {
+                    player.power = player.maxPower;
+                }
+                player.updateUI();
+                
+                // Lgica de carga del disparo principal (Z)
+                if (keys.z && player.power >= 25 && player.equipment.mainWeapon.equipped) {
+                    player.isCharging = true;
+                    player.chargeLevel += 2;
+                    if (player.chargeLevel > player.maxChargeLevel) {
+                        player.chargeLevel = player.maxChargeLevel;
+                    }
+                } else {
+                    player.isCharging = false;
+                    player.chargeLevel = 0;
+                }
+                
+                // Lgica del disparo secundario (X)
+                if (keys.x &&  player.equipment.secondaryWeapon.equipped) {
+                     const target = findNearestTarget();
+                     if (target) {
+                        const angle = Math.atan2(target.y - player.y, target.x - player.x);
+                        const velocity = {
+                            x: Math.cos(angle) * 8,
+                            y: Math.sin(angle) * 8
+                        };
+                        projectiles.push(new Projectile(player.x, player.y, 5, '#ffd700', velocity, player.damage));
+                    }
+                    secondaryShotCooldown = maxSecondaryShotCooldown;
+                }
+                if (secondaryShotCooldown > 0) {
+                    secondaryShotCooldown--;
+                }
+
+                if (zoomLevel > 1) {
+                    zoomLevel -= 0.01;
+                    if (zoomLevel < 1) zoomLevel = 1;
+                }
+            }
+
+            ctx.save();
+            ctx.translate(viewportWidth / 2, viewportHeight / 2);
+            ctx.scale(zoomLevel, zoomLevel);
+            ctx.translate(-viewportWidth / 2, -viewportHeight / 2);
+
+            ctx.fillStyle = 'rgba(0, 0, 34, 0.2)';
+            ctx.fillRect(0, 0, viewportWidth, viewportHeight);
+
+            camera.x = player.x - viewportWidth / 2;
+            camera.y = player.y - viewportHeight / 2;
+            camera.x = Math.max(0, Math.min(worldWidth - viewportWidth, camera.x));
+            camera.y = Math.max(0, Math.min(worldHeight - viewportHeight, camera.y));
+            
+            // Renderizar la onda de choque si existe
+            if (shockwave) {
+                shockwave.draw(camera.x, camera.y);
+                const done = shockwave.update();
+                if (done) {
+                    shockwave = null;
+                }
+            }
+
+            if (isPlayerDying) {
+                particles.forEach((particle, index) => {
+                    if (particle.alpha <= 0) {
+                        particles.splice(index, 1);
+                    } else {
+                        particle.update();
+                        particle.draw(camera.x, camera.y);
+                    }
+                });
+                if (particles.length === 0) {
+                    gameState = 'gameOver';
+                    updateScreen();
+                }
+                ctx.restore();
+                drawMiniMap();
+                return;
+            }
+            
+            if (gameState === 'playing') {
+                let currentSpeed = player.speed;
+                if (keys.c && (keys.up || keys.down || keys.left || keys.right)) {
+                    currentSpeed = player.dashSpeed;
+                    player.updateDashTrail();
+                } else {
+                    player.dashTrail = [];
+                }
+
+                if (keys.up) player.y -= currentSpeed;
+                if (keys.down) player.y += currentSpeed;
+                if (keys.left) player.x -= currentSpeed;
+                if (keys.right) player.x += currentSpeed;
+
+                player.x = Math.max(0, Math.min(worldWidth, player.x));
+                player.y = Math.max(0, Math.min(worldHeight, player.y));
+                
+                player.draw(camera.x, camera.y);
+
+                particles.forEach((particle, index) => {
+                    if (particle.alpha <= 0) {
+                        particles.splice(index, 1);
+                    } else {
+                        particle.update();
+                        particle.draw(camera.x, camera.y);
+                    }
+                });
+                
+                damageTexts.forEach((text, index) => {
+                    text.update();
+                    text.draw(camera.x, camera.y);
+                    if (text.timer <= 0) {
+                        damageTexts.splice(index, 1);
+                    }
+                });
+
+                projectiles.forEach((projectile, index) => {
+                    projectile.update();
+                    projectile.draw(camera.x, camera.y);
+                    if (projectile.x < 0 || projectile.x > worldWidth || projectile.y < 0 || projectile.y > worldHeight) {
+                        setTimeout(() => {
+                            projectiles.splice(index, 1);
+                        }, 0);
+                    }
+                });
+
+                chargedProjectiles.forEach((projectile, index) => {
+                    projectile.update(enemies);
+                    projectile.draw(camera.x, camera.y);
+                    if (projectile.x < 0 || projectile.x > worldWidth || projectile.y < 0 || projectile.y > worldHeight) {
+                        setTimeout(() => {
+                            chargedProjectiles.splice(index, 1);
+                        }, 0);
+                    }
+                });
+                
+                moneyDrops.forEach((money, index) => {
+                    money.draw(camera.x, camera.y);
+                    const distPlayerMoney = Math.hypot(player.x - money.x, player.y - money.y);
+                    if (distPlayerMoney - player.size / 2 - money.size / 2 < 1) {
+                        player.money += money.value;
+                        player.updateUI();
+                        setTimeout(() => {
+                            moneyDrops.splice(index, 1);
+                        }, 0);
+                    }
+                });
+
+                enemyProjectiles.forEach((projectile, index) => {
+                    projectile.update();
+                    projectile.draw(camera.x, camera.y);
+                    const dist = Math.hypot(projectile.x - player.x, projectile.y - player.y);
+                    if (dist - player.size / 2 - projectile.radius < 10) {
+                        const damage = calculateDamage(projectile, player);
+                        player.takeDamage(damage.value);
+                        let color = '#fff';
+                        if (damage.type === 'medium') color = '#ff8c00';
+                        if (damage.type === 'critical') {
+                            color = '#ff0000';
+                            zoomLevel = 1.1; 
+                        }
+                        damageTexts.push(new DamageText(player.x, player.y - player.size, `-${damage.value}`, color, damage.type === 'critical'));
+                        
+                        if (player.health <= 0) {
+                            isPlayerDying = true;
+                            playerDeathAnimation();
+                        }
+                        setTimeout(() => {
+                            enemyProjectiles.splice(index, 1);
+                        }, 0);
+                    }
+                    if (projectile.x < 0 || projectile.x > worldWidth || projectile.y < 0 || projectile.y > worldHeight) {
+                        setTimeout(() => {
+                            enemyProjectiles.splice(index, 1);
+                        }, 0);
+                    }
+                });
+                
+                projectiles.forEach((playerProj, playerProjIndex) => {
+                    enemyProjectiles.forEach((enemyProj, enemyProjIndex) => {
+                        const dist = Math.hypot(playerProj.x - enemyProj.x, playerProj.y - enemyProj.y);
+                        if (dist - playerProj.radius - enemyProj.radius < 1) {
+                            for (let i = 0; i < 8; i++) {
+                                particles.push(new Particle(playerProj.x, playerProj.y, Math.random() * 2, playerProj.color, {
+                                    x: (Math.random() - 0.5) * (Math.random() * 6),
+                                    y: (Math.random() - 0.5) * (Math.random() * 6)
+                                }));
+                            }
+                            setTimeout(() => {
+                                projectiles.splice(playerProjIndex, 1);
+                                enemyProjectiles.splice(enemyProjIndex, 1);
+                            }, 0);
+                        }
+                    });
+                });
+
+                chargedProjectiles.forEach((chargedProj) => {
+                    enemyProjectiles.forEach((enemyProj, enemyProjIndex) => {
+                        const dist = Math.hypot(chargedProj.x - enemyProj.x, chargedProj.y - enemyProj.y);
+                        if (dist - chargedProj.radius - enemyProj.radius < 1) {
+                            for (let i = 0; i < 8; i++) {
+                                particles.push(new Particle(enemyProj.x, enemyProj.y, Math.random() * 2, enemyProj.color, {
+                                    x: (Math.random() - 0.5) * (Math.random() * 6),
+                                    y: (Math.random() - 0.5) * (Math.random() * 6)
+                                }));
+                            }
+                            setTimeout(() => {
+                                enemyProjectiles.splice(enemyProjIndex, 1);
+                            }, 0);
+                        }
+                    });
+                });
+
+                enemies.forEach((enemy, enemyIndex) => {
+                    const distToPlayer = Math.hypot(player.x - enemy.x, player.y - enemy.y);
+                    
+                    if (!enemy.isAggro && !enemy.isCowardly) {
+                        if (distToPlayer < enemy.aggroRange) {
+                            if (enemy.aggroTime <= 0) {
+                                enemy.aggroTime = 30;
+                            }
+                            enemy.aggroTime--;
+                            if (enemy.aggroTime <= 0) {
+                                enemy.isAggro = true;
+                            }
+                        } else {
+                            enemy.aggroTime = 0;
+                        }
+                    }
+                    
+                    for (let i = enemyIndex + 1; i < enemies.length; i++) {
+                        const otherEnemy = enemies[i];
+                        const dx = enemy.x - otherEnemy.x;
+                        const dy = enemy.y - otherEnemy.y;
+                        const dist = Math.hypot(dx, dy);
+                        const minDist = enemy.radius + otherEnemy.radius;
+                        if (dist < minDist) {
+                            const angle = Math.atan2(dy, dx);
+                            const overlap = minDist - dist;
+                            const pushbackForce = 0.5;
+                            enemy.x += (Math.cos(angle) * overlap) * pushbackForce;
+                            enemy.y += (Math.sin(angle) * overlap) * pushbackForce;
+                            otherEnemy.x -= (Math.cos(angle) * overlap) * pushbackForce;
+                            otherEnemy.y -= (Math.sin(angle) * overlap) * pushbackForce;
+                        }
+                    }
+                    
+                    enemy.update();
+                    enemy.draw(camera.x, camera.y);
+                    enemy.shoot();
+
+                    const distPlayerEnemy = Math.hypot(player.x - enemy.x, player.y - enemy.y);
+                    if (distPlayerEnemy - player.size / 2 - enemy.radius < 1) {
+                        const damage = {
+                            value: 2 + Math.floor(Math.random() * 3),
+                            type: 'normal'
+                        };
+                        player.takeDamage(damage.value);
+                        const angle = Math.atan2(player.y - enemy.y, player.x - enemy.x);
+                        player.x += Math.cos(angle) * 10;
+                        player.y += Math.sin(angle) * 10;
+                        
+                        damageTexts.push(new DamageText(player.x, player.y - player.size, `-${damage.value}`, '#fff', false));
+                        
+                        if (player.health <= 0) {
+                            isPlayerDying = true;
+                            playerDeathAnimation();
+                        }
+                    }
+
+                    projectiles.forEach((projectile, projectileIndex) => {
+                        const dist = Math.hypot(projectile.x - enemy.x, projectile.y - enemy.y);
+                        if (dist - enemy.radius - projectile.radius < 1) {
+                            const damage = calculateDamage(player, enemy);
+                            enemy.takeDamage(damage.value);
+                            
+                            let color = '#fff';
+                            if (damage.type === 'medium') color = '#ff8c00';
+                            if (damage.type === 'critical') {
+                                color = '#ff0000';
+                                zoomLevel = 1.1;
+                            }
+                            damageTexts.push(new DamageText(enemy.x, enemy.y - enemy.radius, `-${damage.value}`, color, damage.type === 'critical'));
+
+                            if (enemy.health <= 0) {
+                                score += 10;
+                                player.xp += enemy.xpValue;
+                                moneyDrops.push(new Money(enemy.x, enemy.y, 10));
+                                
+                                enemyLevels[enemy.symbol]++;
+
+                                for (let i = 0; i < 15; i++) {
+                                    particles.push(new Particle(projectile.x, projectile.y, Math.random() * 2, enemy.color, {
+                                        x: (Math.random() - 0.5) * (Math.random() * 6),
+                                        y: (Math.random() - 0.5) * (Math.random() * 6)
+                                    }));
+                                }
+
+                                if (player.xp >= player.xpToNextLevel) {
+                                    player.levelUp();
+                                }
+                                
+                                player.updateUI();
+
+                                setTimeout(() => {
+                                    enemies.splice(enemyIndex, 1);
+                                    projectiles.splice(projectileIndex, 1);
+                                }, 0);
+                            } else {
+                                setTimeout(() => {
+                                    projectiles.splice(projectileIndex, 1);
+                                }, 0);
+                            }
+                        }
+                    });
+
+                    chargedProjectiles.forEach((chargedProj, chargedProjIndex) => {
+                        const dist = Math.hypot(chargedProj.x - enemy.x, chargedProj.y - enemy.y);
+                        if (dist - enemy.radius - chargedProj.radius < 1) {
+                            const damage = {
+                                value: player.damage * 2,
+                                type: 'charged'
+                            };
+                            enemy.takeDamage(damage.value);
+                            
+                            damageTexts.push(new DamageText(enemy.x, enemy.y - enemy.radius, `-${damage.value}`, '#00eaff', true));
+
+                            if (enemy.health <= 0) {
+                                score += 10;
+                                player.xp += enemy.xpValue;
+                                moneyDrops.push(new Money(enemy.x, enemy.y, 10));
+                                
+                                enemyLevels[enemy.symbol]++;
+
+                                for (let i = 0; i < 30; i++) {
+                                    particles.push(new Particle(chargedProj.x, chargedProj.y, Math.random() * 4, enemy.color, {
+                                        x: (Math.random() - 0.5) * (Math.random() * 10),
+                                        y: (Math.random() - 0.5) * (Math.random() * 10)
+                                    }));
+                                }
+
+                                if (player.xp >= player.xpToNextLevel) {
+                                    player.levelUp();
+                                }
+                                
+                                player.updateUI();
+
+                                setTimeout(() => {
+                                    enemies.splice(enemyIndex, 1);
+                                    chargedProjectiles.splice(chargedProjIndex, 1);
+                                }, 0);
+                            } else {
+                                setTimeout(() => {
+                                    chargedProjectiles.splice(chargedProjIndex, 1);
+                                }, 0);
+                            }
+                        }
+                    });
+                });
+            }
+            
+            ctx.restore();
+            drawMiniMap();
+        }
+        
+        // --- FUNCIONES DE GUARDADO / CARGADO ---
+        async function saveGame(slotId) {
+            const db = firebase.getDb();
+            const userId = firebase.getUserId();
+            const saveDocRef = doc(db, `artifacts/${appId}/users/${userId}/saves`, slotId);
+            const saveDoc = {
+                level: player.level,
+                rank: player.rank,
+                money: player.money,
+                health: player.health,
+                maxHealth: player.maxHealth,
+                xp: player.xp,
+                xpToNextLevel: player.xpToNextLevel,
+                attack: player.attack,
+                defense: player.defense,
+                speed: player.speed,
+                gameTime: gameTimeInSeconds,
+                equipment: player.equipment,
+                saveDate: new Date().toISOString()
+            };
+            try {
+                await setDoc(saveDocRef, saveDoc);
+                console.log(`Partida guardada en el slot: ${slotId}`);
+                pauseMessage.style.display = 'block';
+                pauseMessage.textContent = `Partida guardada en el slot ${slotId}!`;
+                setTimeout(() => pauseMessage.style.display = 'none', 2000);
+            } catch (e) {
+                console.error("Error al guardar la partida:", e);
+                pauseMessage.style.display = 'block';
+                pauseMessage.textContent = "Error al guardar partida.";
+                setTimeout(() => pauseMessage.style.display = 'none', 2000);
+            }
+        }
+        
+        async function openSaveModal() {
+            const db = firebase.getDb();
+            const userId = firebase.getUserId();
+            const savesCollectionRef = collection(db, `artifacts/${appId}/users/${userId}/saves`);
+            const savesQuery = query(savesCollectionRef);
+
+            try {
+                const querySnapshot = await getDocs(savesQuery);
+                const saveSlotsContainer = document.getElementById('saveSlots');
+                saveSlotsContainer.innerHTML = '';
+                
+                let existingSlots = [];
+                querySnapshot.forEach(doc => {
+                    const data = doc.data();
+                    const slot = { id: doc.id, ...data };
+                    existingSlots.push(slot);
+                });
+                
+                // Sort slots by save date
+                existingSlots.sort((a, b) => new Date(b.saveDate) - new Date(a.saveDate));
+
+                const createSlot = (slotData, isNew = false) => {
+                    const slotDiv = document.createElement('div');
+                    slotDiv.className = 'save-slot-item';
+                    const slotId = slotData.id;
+                    
+                    const date = isNew ? new Date() : new Date(slotData.saveDate);
+                    const formattedDate = date.toLocaleString();
+                    const minutes = Math.floor(slotData.gameTime / 60);
+                    const seconds = slotData.gameTime % 60;
+                    
+                    slotDiv.innerHTML = `
+                        <strong>${isNew ? "Nueva ranura" : slotId}</strong><br>
+                        <small>Nivel: ${slotData.level}, Rango: ${slotData.rank}</small><br>
+                        <small>Tiempo: ${minutes}m ${seconds}s</small><br>
+                        <small>Guardado: ${formattedDate}</small>
+                    `;
+                    
+                    const saveBtn = document.createElement('button');
+                    saveBtn.className = 'menu-button';
+                    saveBtn.textContent = isNew ? "Crear Nueva Partida" : "Sobreescribir";
+                    saveBtn.onclick = () => {
+                        saveGame(slotId);
+                        gameState = 'paused';
+                        updateScreen();
+                    };
+                    slotDiv.appendChild(saveBtn);
+                    saveSlotsContainer.appendChild(slotDiv);
+                };
+                
+                if (existingSlots.length === 0) {
+                    const newSlotData = { level: player.level, rank: player.rank, gameTime: gameTimeInSeconds, equipment: player.equipment, saveDate: new Date().toISOString() };
+                    createSlot({ id: `slot_1`, ...newSlotData }, true);
+                } else {
+                    existingSlots.forEach(slot => createSlot(slot));
+                    const newSlotId = `slot_${existingSlots.length + 1}`;
+                    const newSlotData = { level: player.level, rank: player.rank, gameTime: gameTimeInSeconds, equipment: player.equipment, saveDate: new Date().toISOString() };
+                    createSlot({ id: newSlotId, ...newSlotData }, true);
+                }
+                
+                gameState = 'saving';
+                updateScreen();
+            } catch (e) {
+                console.error("Error al obtener las partidas guardadas:", e);
+                pauseMessage.style.display = 'block';
+                pauseMessage.textContent = "Error al cargar ranuras de guardado.";
+                setTimeout(() => pauseMessage.style.display = 'none', 2000);
+            }
+        }
+        
+        async function openLoadModal() {
+            const db = firebase.getDb();
+            const userId = firebase.getUserId();
+            const savesCollectionRef = collection(db, `artifacts/${appId}/users/${userId}/saves`);
+            const savesQuery = query(savesCollectionRef);
+
+            try {
+                const querySnapshot = await getDocs(savesQuery);
+                const loadSlotsContainer = document.getElementById('loadSlots');
+                loadSlotsContainer.innerHTML = '';
+                
+                if (querySnapshot.empty) {
+                    loadSlotsContainer.innerHTML = '<p>No hay partidas guardadas.</p>';
+                } else {
+                    let existingSlots = [];
+                    querySnapshot.forEach(doc => {
+                        const data = doc.data();
+                        const slot = { id: doc.id, ...data };
+                        existingSlots.push(slot);
+                    });
+                    
+                    existingSlots.sort((a, b) => new Date(b.saveDate) - new Date(a.saveDate));
+
+                    existingSlots.forEach(slotData => {
+                        const slotDiv = document.createElement('div');
+                        slotDiv.className = 'save-slot-item';
+                        const slotId = slotData.id;
+                        
+                        const date = new Date(slotData.saveDate);
+                        const formattedDate = date.toLocaleString();
+                        const minutes = Math.floor(slotData.gameTime / 60);
+                        const seconds = slotData.gameTime % 60;
+                        
+                        slotDiv.innerHTML = `
+                            <strong>${slotId}</strong><br>
+                            <small>Nivel: ${slotData.level}, Rango: ${slotData.rank}</small><br>
+                            <small>Tiempo: ${minutes}m ${seconds}s</small><br>
+                            <small>Guardado: ${formattedDate}</small>
+                        `;
+                        
+                        const loadBtn = document.createElement('button');
+                        loadBtn.className = 'menu-button';
+                        loadBtn.textContent = "Cargar";
+                        loadBtn.onclick = () => {
+                            loadGame(slotData);
+                            gameState = 'playing';
+                            updateScreen();
+                        };
+                        slotDiv.appendChild(loadBtn);
+                        loadSlotsContainer.appendChild(slotDiv);
+                    });
+                }
+                
+                gameState = 'loading';
+                updateScreen();
+            } catch (e) {
+                console.error("Error al obtener las partidas guardadas:", e);
+                pauseMessage.style.display = 'block';
+                pauseMessage.textContent = "Error al cargar ranuras de guardado.";
+                setTimeout(() => pauseMessage.style.display = 'none', 2000);
+            }
+        }
+        
+        // --- FUNCIONES DE ESTADSTICAS ---
+        function showStatsScreen() {
+            const statsHtml = `
+                <p><strong>Nivel:</strong> ${player.level}</p>
+                <p><strong>Rango:</strong> ${player.rank}</p>
+                <p><strong>Ataque:</strong> ${player.attack}</p>
+                <p><strong>Defensa:</strong> ${player.defense}</p>
+                <p><strong>Velocidad:</strong> ${player.speed}</p>
+                <p><strong>Salud:</strong> ${Math.floor(player.health)} / ${player.maxHealth}</p>
+                <p><strong>Poder:</strong> ${Math.floor(player.power)} / ${player.maxPower}</p>
+                <p><strong>Dinero:</strong> $${player.money}</p>
+                <p><strong>XP:</strong> ${player.xp} / ${player.xpToNextLevel}</p>
+                <p><strong>Tiempo de juego:</strong> ${Math.floor(gameTimeInSeconds / 60)}m ${gameTimeInSeconds % 60}s</p>
+            `;
+            statsPanel.innerHTML = statsHtml;
+            gameState = 'stats';
+            updateScreen();
+        }
+
+        // --- FUNCIONES DE INVENTARIO/EQUIPAMIENTO ---
+        function showInventoryScreen() {
+            const equipmentItems = [
+                { id: 'mainWeapon', name: 'Arma Principal (Z)', icon: '??' },
+                { id: 'secondaryWeapon', name: 'Arma Secundaria (X)', icon: '??' },
+                { id: 'armor', name: 'Corazas', icon: '???' },
+                { id: 'boots', name: 'Propulsores', icon: '??' },
+                { id: 'chip', name: 'Chip Elemental', icon: '?' }
+            ];
+
+            inventoryPanel.innerHTML = ''; // Limpiar panel
+            equipmentItems.forEach(item => {
+                const itemDiv = document.createElement('div');
+                itemDiv.className = 'inventory-slot';
+                
+                const isEquipped = player.equipment[item.id]?.equipped || false;
+                
+                itemDiv.innerHTML = `
+                    <div class="slot-info">
+                        <span class="icon">${item.icon}</span>
+                        <span>${item.name}</span>
+                    </div>
+                    <button class="toggle-button ${isEquipped ? 'unequip' : ''}" data-slot="${item.id}">
+                        ${isEquipped ? 'Quitar' : 'Poner'}
+                    </button>
+                `;
+                
+                itemDiv.querySelector('.toggle-button').addEventListener('click', (e) => {
+                    const slotId = e.target.dataset.slot;
+                    const isNowEquipped = !player.equipment[slotId].equipped;
+                    player.equipment[slotId].equipped = isNowEquipped;
+                    
+                    e.target.textContent = isNowEquipped ? 'Quitar' : 'Poner';
+                    e.target.classList.toggle('unequip');
+                });
+                
+                inventoryPanel.appendChild(itemDiv);
+            });
+
+            gameState = 'inventory';
+            updateScreen();
+        }
+        
+        // --- FUNCIONES DE CONTROLES ---
+        function showControlsScreen() {
+            gameState = 'controls';
+            updateScreen();
+        }
+
+
+        // === MANEJADORES DE EVENTOS ===
+        window.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') {
+                if (gameState === 'playing') {
+                    gameState = 'paused';
+                    updateScreen();
+                } else if (gameState === 'paused') {
+                    gameState = 'playing';
+                    updateScreen();
+                    animate(); // Reiniciar el bucle de animacin
+                } else if (gameState === 'saving' || gameState === 'loading' || gameState === 'stats' || gameState === 'inventory' || gameState === 'controls') {
+                    gameState = 'paused';
+                    updateScreen();
+                }
+            }
+            if (gameState !== 'playing') return;
+            switch (event.key) {
+                case 'ArrowUp': keys.up = true; break;
+                case 'ArrowDown': keys.down = true; break;
+                case 'ArrowLeft': keys.left = true; break;
+                case 'ArrowRight': keys.right = true; break;
+                case 'c': keys.c = true; break;
+                case 'z': keys.z = true; break;
+                case 'x': keys.x = true; break;
+            }
+        });
+
+        window.addEventListener('keyup', (event) => {
+            if (gameState !== 'playing') return;
+            switch (event.key) {
+                case 'ArrowUp': keys.up = false; break;
+                case 'ArrowDown': keys.down = false; break;
+                case 'ArrowLeft': keys.left = false; break;
+                case 'ArrowRight': keys.right = false; break;
+                case 'c': keys.c = false; player.dashTrail = []; break;
+                case 'z': 
+                    keys.z = false;
+                    if (player.equipment.mainWeapon.equipped && player.chargeLevel >= player.maxChargeLevel && player.power >= 25) {
+                        player.power -= 25;
+                        player.updateUI();
+                        
+                        shockwave = new Shockwave(player.x, player.y, '#00eaff');
+
+                        const homingTarget = findNearestEnemy();
+                        if (homingTarget) {
+                            const angle = Math.atan2(homingTarget.y - player.y, homingTarget.x - player.x);
+                            const velocity = {
+                                x: Math.cos(angle) * 5,
+                                y: Math.sin(angle) * 5
+                            };
+                            chargedProjectiles.push(new ChargedProjectile(player.x, player.y, 15, '#00eaff', velocity, player.damage * 2));
+                        }
+                    }
+                    player.isCharging = false;
+                    player.chargeLevel = 0;
+                    break;
+                case 'x':
+                    keys.x = false;
+                    break;
+            }
+        });
+
+        // Eventos de los botones del men principal
+        newGameButton.addEventListener('click', initGame);
+        loadGameButton.addEventListener('click', openLoadModal);
+        optionsButton.addEventListener('click', () => {
+             unimplementedMessage.style.display = 'block';
+        });
+        multiplayerButton.addEventListener('click', () => {
+            unimplementedMessage.style.display = 'block';
+        });
+        returnToMenuButton.addEventListener('click', () => {
+            gameState = 'menu';
+            updateScreen();
+        });
+
+        // Eventos de los botones del men de pausa
+        resumeButton.addEventListener('click', () => {
+            gameState = 'playing';
+            updateScreen();
+            animate();
+        });
+        saveGameButton.addEventListener('click', openSaveModal);
+        statsButton.addEventListener('click', showStatsScreen);
+        inventoryButton.addEventListener('click', showInventoryScreen);
+        controlsButton.addEventListener('click', showControlsScreen);
+        quitGameButton.addEventListener('click', () => {
+            gameState = 'menu';
+            updateScreen();
+            if (gameTimeInterval) clearInterval(gameTimeInterval);
+        });
+        
+        // Eventos para cerrar modales
+        document.getElementById('closeSaveModal').addEventListener('click', () => {
+            gameState = 'paused';
+            updateScreen();
+        });
+        document.getElementById('closeLoadModal').addEventListener('click', () => {
+            gameState = 'menu';
+            updateScreen();
+        });
+        document.getElementById('closeStatsModal').addEventListener('click', () => {
+            gameState = 'paused';
+            updateScreen();
+        });
+        closeInventoryModal.addEventListener('click', () => {
+            gameState = 'paused';
+            updateScreen();
+        });
+        closeControlsModal.addEventListener('click', () => {
+            gameState = 'paused';
+            updateScreen();
+        });
+        
+        // Funcionalidad de alternar y arrastrar el mini-mapa
+        miniMapToggle.addEventListener('click', () => {
+            isMiniMapVisible = !isMiniMapVisible;
+            miniMapCanvas.style.display = isMiniMapVisible ? 'block' : 'none';
+            miniMapToggle.textContent = isMiniMapVisible ? '?' : '??';
+        });
+
+        miniMapCanvas.addEventListener('mousedown', (e) => {
+            isMiniMapDragging = true;
+            const rect = miniMapContainer.getBoundingClientRect();
+            miniMapDragOffset.x = e.clientX - rect.left;
+            miniMapDragOffset.y = e.clientY - rect.top;
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (isMiniMapDragging) {
+                const newX = e.clientX - miniMapDragOffset.x;
+                const newY = e.clientY - miniMapDragOffset.y;
+                miniMapContainer.style.left = `${newX}px`;
+                miniMapContainer.style.top = `${newY}px`;
+                miniMapContainer.style.right = 'auto';
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            isMiniMapDragging = false;
+        });
+
+        // Funcin para actualizar la visibilidad de los elementos del juego
+        function updateScreen() {
+            // Ocultar todo por defecto
+            mainMenu.style.display = 'none';
+            canvas.style.display = 'none';
+            uiPanel.style.display = 'none';
+            gameOverScreen.style.display = 'none';
+            pauseMenu.style.display = 'none';
+            miniMapContainer.style.display = 'none';
+            saveSlotModal.style.display = 'none';
+            loadSlotModal.style.display = 'none';
+            statsModal.style.display = 'none';
+            inventoryModal.style.display = 'none';
+            controlsModal.style.display = 'none';
+            unimplementedMessage.style.display = 'none';
+
+            // Mostrar elementos segn el estado del juego
+            if (gameState === 'menu') {
+                mainMenu.style.display = 'flex';
+            } else if (gameState === 'playing') {
+                canvas.style.display = 'block';
+                uiPanel.style.display = 'flex';
+                miniMapContainer.style.display = 'flex';
+            } else if (gameState === 'paused') {
+                canvas.style.display = 'block';
+                uiPanel.style.display = 'flex';
+                miniMapContainer.style.display = 'flex';
+                pauseMenu.style.display = 'flex';
+            } else if (gameState === 'saving') {
+                canvas.style.display = 'block';
+                uiPanel.style.display = 'flex';
+                miniMapContainer.style.display = 'flex';
+                saveSlotModal.style.display = 'flex';
+            } else if (gameState === 'loading') {
+                mainMenu.style.display = 'none'; // Ensure main menu is hidden
+                canvas.style.display = 'block';
+                uiPanel.style.display = 'flex';
+                miniMapContainer.style.display = 'flex';
+                loadSlotModal.style.display = 'flex';
+            } else if (gameState === 'stats') {
+                canvas.style.display = 'block';
+                uiPanel.style.display = 'flex';
+                miniMapContainer.style.display = 'flex';
+                statsModal.style.display = 'flex';
+            } else if (gameState === 'inventory') {
+                canvas.style.display = 'block';
+                uiPanel.style.display = 'flex';
+                miniMapContainer.style.display = 'flex';
+                inventoryModal.style.display = 'flex';
+            } else if (gameState === 'controls') {
+                canvas.style.display = 'block';
+                uiPanel.style.display = 'flex';
+                miniMapContainer.style.display = 'flex';
+                controlsModal.style.display = 'flex';
+            } else if (gameState === 'gameOver') {
+                gameOverScreen.style.display = 'block';
+                canvas.style.display = 'block';
+                uiPanel.style.display = 'flex';
+            }
+        }
+        
+        // Iniciar la primera pantalla al cargar
+        window.onload = () => {
+            updateScreen();
+            // Start the animation loop after the window has loaded
+            // The actual game will start after Firebase auth is ready
+        };
+    </script>
+
+<script>
+let connectedGamepad = null;
+let gamepadNotification = document.createElement('div');
+gamepadNotification.style.position = 'absolute';
+gamepadNotification.style.top = '10px';
+gamepadNotification.style.left = '50%';
+gamepadNotification.style.transform = 'translateX(-50%)';
+gamepadNotification.style.background = 'green';
+gamepadNotification.style.color = 'white';
+gamepadNotification.style.padding = '10px 20px';
+gamepadNotification.style.borderRadius = '8px';
+gamepadNotification.style.fontFamily = 'Press Start 2P, monospace';
+gamepadNotification.style.fontSize = '14px';
+gamepadNotification.style.display = 'none';
+gamepadNotification.style.zIndex = '999';
+document.body.appendChild(gamepadNotification);
+
+window.addEventListener("gamepadconnected", (event) => {
+    connectedGamepad = event.gamepad;
+    let name = connectedGamepad.id.toLowerCase();
+    let mandoTipo = "Mando genrico";
+    if (name.includes("ps5") || name.includes("dualsense")) mandoTipo = "Mando PS5";
+    else if (name.includes("ps4") || name.includes("dualshock")) mandoTipo = "Mando PS4";
+    else if (name.includes("xbox")) mandoTipo = "Mando Xbox";
+    else if (name.includes("x3")) mandoTipo = "Mando X3";
+    
+    gamepadNotification.textContent = `${mandoTipo} conectado por ${connectedGamepad.mapping || "desconocido"}`;
+    gamepadNotification.style.display = 'block';
+    setTimeout(() => { gamepadNotification.style.display = 'none'; }, 3000);
+});
+
+window.addEventListener("gamepaddisconnected", () => {
+    connectedGamepad = null;
+});
+
+function updateGamepadInput() {
+    if (!connectedGamepad) return;
+    const gamepads = navigator.getGamepads();
+    const gp = gamepads[connectedGamepad.index];
+    if (!gp) return;
+    if (gp.buttons[0].pressed) { keys.x = true; } else { keys.x = false; }
+    if (gp.buttons[1].pressed) { keys.c = true; } else { keys.c = false; }
+    if (gp.buttons[2].pressed) { keys.z = true; } else { keys.z = false; }
+    let axisX = gp.axes[0];
+    let axisY = gp.axes[1];
+    keys.left = axisX < -0.3;
+    keys.right = axisX > 0.3;
+    keys.up = axisY < -0.3;
+    keys.down = axisY > 0.3;
+}
+
+(function gamepadLoop(){
+    updateGamepadInput();
+    requestAnimationFrame(gamepadLoop);
+})();
+</script>
+
+
+<!-- CONTROLES VIRTUALES PARA MÓVILES -->
+<div id="touchControls" style="display:none;">
+  <div id="joystickArea"></div>
+  <div id="buttonsArea">
+    <button id="btnZ" class="touch-btn">Z</button>
+    <button id="btnX" class="touch-btn">X</button>
+    <button id="btnC" class="touch-btn">C</button>
+    <button id="btnPause" class="touch-btn">⏸</button>
+  </div>
+</div>
+
+<style>
+#touchControls {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 9999;
+}
+#joystickArea {
+  position: absolute;
+  left: 20px;
+  bottom: 20px;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.08);
+  border: 2px solid #00eaff;
+  pointer-events: auto;
+  touch-action: none;
+}
+#buttonsArea {
+  position: absolute;
+  right: 20px;
+  bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+.touch-btn {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  font-size: 22px;
+  background: rgba(0,234,255,0.8);
+  border: 2px solid #fff;
+  color: #000;
+  font-family: 'Press Start 2P', monospace;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+#btnPause {
+  background: rgba(255, 50, 50, 0.85);
+  color: #fff;
+}
+/* Highlight helper for selected buttons (gamepad menus) */
+.menu-selected {
+  background: #00eaff !important;
+  color: #000 !important;
+}
+</style>
+
+
+<script>
+// ===================== DETECCIÓN MÓVIL ======================
+const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+// ===================== NOTIFICACIONES ======================
+(function(){
+  const notif = document.createElement("div");
+  notif.id = "gamepadNotif";
+  Object.assign(notif.style, {
+    position: "absolute",
+    top: "12px",
+    right: "12px",
+    padding: "10px 16px",
+    borderRadius: "10px",
+    fontFamily: "monospace",
+    fontSize: "14px",
+    background: "rgba(0,0,0,0.65)",
+    color: "#0f0",
+    zIndex: 10000,
+    display: "none",
+    pointerEvents: "none"
+  });
+  document.body.appendChild(notif);
+  window.showNotification = function(text, color="#0f0"){
+    notif.textContent = text;
+    notif.style.color = color;
+    notif.style.display = "block";
+    clearTimeout(notif._t);
+    notif._t = setTimeout(()=> notif.style.display = "none", 2500);
+  }
+})();
+
+// ===================== SOPORTE DE MANDOS ======================
+let selectedMenuIndex = 0;
+let lastPadButtons = [];
+let gamepadConnected = false;
+
+window.addEventListener("gamepadconnected", (e) => {
+  gamepadConnected = true;
+  const id = (e.gamepad.id || "").toLowerCase();
+  let tipo = "Mando Genérico";
+  if (id.includes("xbox")) tipo = "Control de Xbox";
+  if (id.includes("dualshock") || id.includes("ps4")) tipo = "Control de PS4";
+  if (id.includes("dualsense") || id.includes("ps5")) tipo = "Control de PS5";
+  showNotification(`${tipo} conectado por Bluetooth`, "#0f0");
+});
+
+window.addEventListener("gamepaddisconnected", () => {
+  gamepadConnected = false;
+  showNotification("Mando desconectado", "#f00");
+});
+
+function edgePressed(gp, idx){
+  const now = gp.buttons[idx]?.pressed ? 1 : 0;
+  const prev = lastPadButtons[idx] || 0;
+  lastPadButtons[idx] = now;
+  return now && !prev;
+}
+
+function handleGamepadInput(){
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  const gp = pads && pads[0];
+  if (!gp) return;
+
+  // Movimiento — stick izquierdo o D-Pad
+  const axisX = gp.axes[0] || 0;
+  const axisY = gp.axes[1] || 0;
+
+  if (typeof keys !== "undefined"){
+    keys.left  = (gp.buttons[14]?.pressed) || axisX < -0.5;
+    keys.right = (gp.buttons[15]?.pressed) || axisX >  0.5;
+    keys.up    = (gp.buttons[12]?.pressed) || axisY < -0.5;
+    keys.down  = (gp.buttons[13]?.pressed) || axisY >  0.5;
+
+    // Acciones
+    keys.z = gp.buttons[0]?.pressed; // A / X
+    keys.x = gp.buttons[1]?.pressed; // B / O (SPAM)
+    keys.c = gp.buttons[3]?.pressed; // Y / Triángulo
+  }
+
+  // Pausa con START
+  if (edgePressed(gp, 9)){
+    if (typeof gameState !== "undefined" && typeof updateScreen === "function"){
+      if (gameState === "playing"){ gameState = "paused"; updateScreen(); }
+      else if (gameState === "paused"){ gameState = "playing"; updateScreen(); }
+    }
+  }
+
+  // Navegación de menús
+  const menuButtons = Array.from(document.querySelectorAll(".menu-button, .menu button, .pause-menu button"));
+  if (menuButtons.length){
+    if (edgePressed(gp, 12)){ // Up
+      selectedMenuIndex = (selectedMenuIndex - 1 + menuButtons.length) % menuButtons.length;
+    }
+    if (edgePressed(gp, 13)){ // Down
+      selectedMenuIndex = (selectedMenuIndex + 1) % menuButtons.length;
+    }
+    menuButtons.forEach((b,i)=>{
+      b.classList.toggle("menu-selected", i === selectedMenuIndex);
+    });
+    if (edgePressed(gp, 0)){ // A select
+      menuButtons[selectedMenuIndex].click();
+    }
+  }
+}
+
+(function gamepadLoop(){
+  try { handleGamepadInput(); } catch(e){}
+  requestAnimationFrame(gamepadLoop);
+})();
+
+// ===================== CONTROLES TÁCTILES ===================
+(function(){
+  if (!isMobile) return;
+
+  const tc = document.getElementById("touchControls");
+  if (tc) tc.style.display = "block";
+
+  const btnZ = document.getElementById("btnZ");
+  const btnX = document.getElementById("btnX");
+  const btnC = document.getElementById("btnC");
+  const btnPause = document.getElementById("btnPause");
+  const joystick = document.getElementById("joystickArea");
+
+  function bindHold(btn, keyName){
+    if (!btn) return;
+    btn.addEventListener("touchstart", (e)=>{ e.preventDefault(); if (window.keys) keys[keyName]=true; }, {passive:false});
+    btn.addEventListener("touchend",   (e)=>{ e.preventDefault(); if (window.keys) keys[keyName]=false; }, {passive:false});
+    btn.addEventListener("touchcancel",(e)=>{ e.preventDefault(); if (window.keys) keys[keyName]=false; }, {passive:false});
+  }
+
+  bindHold(btnZ, "z");
+  bindHold(btnX, "x"); // SPAM
+  bindHold(btnC, "c");
+
+  if (btnPause){
+    btnPause.addEventListener("touchstart", (e)=>{
+      e.preventDefault();
+      if (typeof gameState !== "undefined" && typeof updateScreen === "function"){
+        if (gameState === "playing"){ gameState = "paused"; updateScreen(); }
+        else if (gameState === "paused"){ gameState = "playing"; updateScreen(); }
+      }
+    }, {passive:false});
+  }
+
+  if (joystick){
+    let center = null;
+
+    function getCenter(){
+      const r = joystick.getBoundingClientRect();
+      center = { x: r.left + r.width/2, y: r.top + r.height/2 };
+    }
+
+    joystick.addEventListener("touchstart", (e)=>{ e.preventDefault(); getCenter(); }, {passive:false});
+    joystick.addEventListener("touchmove", (e)=>{
+      e.preventDefault();
+      if (!center) getCenter();
+      const t = e.touches[0];
+      const dx = t.clientX - center.x;
+      const dy = t.clientY - center.y;
+      if (window.keys){
+        keys.left  = dx < -20;
+        keys.right = dx >  20;
+        keys.up    = dy < -20;
+        keys.down  = dy >  20;
+      }
+    }, {passive:false});
+    function resetDir(){
+      if (window.keys){
+        keys.left = keys.right = keys.up = keys.down = false;
+      }
+    }
+    joystick.addEventListener("touchend", resetDir, {passive:false});
+    joystick.addEventListener("touchcancel", resetDir, {passive:false});
+  }
+
+  // Menús táctiles
+  function enableTouchMenus(){
+    const buttons = document.querySelectorAll(".menu-button, .menu button, .pause-menu button");
+    buttons.forEach(btn => {
+      btn.addEventListener("touchstart", (e)=>{ e.preventDefault(); btn.click(); }, {passive:false});
+    });
+  }
+  // Run once now and also whenever the UI updates
+  enableTouchMenus();
+
+  // Try to observe DOM changes to rebind if menus are rebuilt dynamically
+  const obs = new MutationObserver(()=> enableTouchMenus());
+  obs.observe(document.body, { childList: true, subtree: true });
+})();
+</script>
+
+</body>
+</html>
